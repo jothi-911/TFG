@@ -7,12 +7,21 @@ import api from '@/services/api';
 export function Simulation() {
   const { moduleId } = useParams<{ moduleId: string }>();
   const navigate = useNavigate();
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   
   const [loading, setLoading] = useState(true);
-  const [userName, setUserName] = useState('');
+  const [userName, setUserName] = useState(() => {
+    if (user?.name) return user.name;
+    try {
+      const stored = JSON.parse(localStorage.getItem('user') || '{}');
+      return stored.name || '';
+    } catch {
+      return '';
+    }
+  });
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [moduleIndex, setModuleIndex] = useState<number | null>(null);
+  const [convaiError, setConvaiError] = useState<string | null>(null);
 
   // We fetch the profile and modules
   useEffect(() => {
@@ -24,6 +33,8 @@ export function Simulation() {
         ]);
         if (profileRes.data && profileRes.data.name) {
           setUserName(profileRes.data.name);
+        } else if (user?.name) {
+          setUserName(user.name);
         }
         
         const modules = modulesRes.data;
@@ -98,11 +109,15 @@ export function Simulation() {
     return `/webgl/index.html?token=${encodedToken}&name=${encodedName}&moduleId=${moduleId}&module=${moduleIndex}${subQuery}&v=${cacheBuster}`;
   }, [moduleIndex, moduleId, token, userName, profileLoaded, cacheBuster]);
 
-  // Listen for the UNITY_READY message from the iframe
+  // Listen for the UNITY_READY and CONVAI_ERROR messages from the iframe
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (event.data === 'UNITY_READY') {
         setLoading(false);
+      } else if (event.data && event.data.type === 'CONVAI_ERROR') {
+        const msg = event.data.errorMessage || event.data.errorType || '';
+        console.warn('[Simulation] Received Convai error event:', msg);
+        setConvaiError(msg);
       }
     };
     window.addEventListener('message', handleMessage);
@@ -122,8 +137,16 @@ export function Simulation() {
             <span className="font-semibold text-sm">Exit Simulation</span>
           </button>
         </div>
-        <div className="text-white/60 text-xs font-medium uppercase tracking-widest">
-          TFG Web Training
+        <div className="flex items-center gap-4">
+          {convaiError && (
+            <div className="text-amber-400 bg-amber-950/60 border border-amber-500/40 px-3 py-1 rounded text-xs flex items-center gap-2">
+              <span>⚠️ Convai AI Status:</span>
+              <span>{convaiError.includes('8') || convaiError.toLowerCase().includes('quota') ? 'Tokens/Quota Limit Reached. Please check Convai Dashboard.' : convaiError}</span>
+            </div>
+          )}
+          <div className="text-white/60 text-xs font-medium uppercase tracking-widest">
+            TFG Web Training
+          </div>
         </div>
       </div>
 

@@ -264,8 +264,14 @@ script.onload = () => {
     // GET DATA FROM URL
     // =========================
     const token = getParam("token");
-    const name = getParam("name") || "";
-console.log("TOKEN VALUE:", token);
+    let name = getParam("name") || "";
+    if (!name) {
+      try {
+        const stored = JSON.parse(localStorage.getItem("user") || "{}");
+        if (stored && stored.name) name = stored.name;
+      } catch (e) {}
+    }
+    console.log("TOKEN VALUE:", token);
 
     const moduleId = getParam("moduleId");
     const moduleIndex = getParam("module") ? parseInt(getParam("module")) : null;
@@ -282,7 +288,7 @@ console.log("TOKEN VALUE:", token);
 
     const jsonData = JSON.stringify({
       token: token,
-     name: name,
+      name: name,
       moduleId: moduleId
     });
 
@@ -300,6 +306,13 @@ console.log("TOKEN VALUE:", token);
           "SetUserDataFromWebsite",
           jsonData
         );
+
+        if (name) {
+          try {
+            unityInstance.SendMessage("AppFlowManager", "ApplyUserNameToConvai", name);
+            console.log("🚀 Sent ApplyUserNameToConvai:", name);
+          } catch (e) {}
+        }
 
         console.log("🚀 Sent USER DATA:", jsonData);
 
