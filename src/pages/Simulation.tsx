@@ -1,7 +1,7 @@
-import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
-import { ArrowLeft, Loader2, Mic, MicOff, Send, AlertTriangle, CheckCircle2, HelpCircle } from 'lucide-react';
+import { ArrowLeft, Loader2 } from 'lucide-react';
 import api from '@/services/api';
 
 export function Simulation() {
@@ -13,46 +13,6 @@ export function Simulation() {
   const [userName, setUserName] = useState('');
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [moduleIndex, setModuleIndex] = useState<number | null>(null);
-
-  const [micStatus, setMicStatus] = useState<'checking' | 'prompt' | 'granted' | 'denied'>('checking');
-  const [isTalking, setIsTalking] = useState(false);
-  const [chatInput, setChatInput] = useState('');
-  const [showHelp, setShowHelp] = useState(false);
-
-  const iframeRef = useRef<HTMLIFrameElement>(null);
-
-  // Check microphone permissions
-  useEffect(() => {
-    const checkMic = async () => {
-      try {
-        if (navigator.permissions && navigator.permissions.query) {
-          const res = await navigator.permissions.query({ name: 'microphone' as PermissionName });
-          setMicStatus(res.state as 'prompt' | 'granted' | 'denied');
-          res.onchange = () => {
-            setMicStatus(res.state as 'prompt' | 'granted' | 'denied');
-          };
-        } else {
-          setMicStatus('prompt');
-        }
-      } catch {
-        setMicStatus('prompt');
-      }
-    };
-    checkMic();
-  }, []);
-
-  const requestMicPermission = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      setMicStatus('granted');
-      setTimeout(() => {
-        stream.getTracks().forEach(t => t.stop());
-      }, 500);
-    } catch (err) {
-      console.warn('Microphone permission request error:', err);
-      setMicStatus('denied');
-    }
-  };
 
   // We fetch the profile and modules
   useEffect(() => {
@@ -138,43 +98,16 @@ export function Simulation() {
     return `/webgl/index.html?token=${encodedToken}&name=${encodedName}&moduleId=${moduleId}&module=${moduleIndex}${subQuery}&v=${cacheBuster}`;
   }, [moduleIndex, moduleId, token, userName, profileLoaded, cacheBuster]);
 
-  // Listen for the UNITY_READY and MIC_STATUS messages from the iframe
+  // Listen for the UNITY_READY message from the iframe
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (event.data === 'UNITY_READY') {
         setLoading(false);
-      } else if (event.data && event.data.type === 'MIC_STATUS') {
-        if (event.data.status === 'granted') setMicStatus('granted');
-        if (event.data.status === 'denied') setMicStatus('denied');
       }
     };
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
   }, []);
-
-  // Speech and text communication bridges to iframe
-  const startTalk = useCallback(() => {
-    if (iframeRef.current && iframeRef.current.contentWindow) {
-      iframeRef.current.contentWindow.postMessage({ type: 'START_TALK' }, '*');
-      setIsTalking(true);
-    }
-  }, []);
-
-  const stopTalk = useCallback(() => {
-    if (iframeRef.current && iframeRef.current.contentWindow) {
-      iframeRef.current.contentWindow.postMessage({ type: 'STOP_TALK' }, '*');
-      setIsTalking(false);
-    }
-  }, []);
-
-  const handleSendText = useCallback((e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!chatInput.trim()) return;
-    if (iframeRef.current && iframeRef.current.contentWindow) {
-      iframeRef.current.contentWindow.postMessage({ type: 'SEND_TEXT', text: chatInput.trim() }, '*');
-      setChatInput('');
-    }
-  }, [chatInput]);
 
   return (
     <div className="fixed inset-0 z-50 bg-[#1D1F4C] flex flex-col h-screen w-screen overflow-hidden">
@@ -189,65 +122,10 @@ export function Simulation() {
             <span className="font-semibold text-sm">Exit Simulation</span>
           </button>
         </div>
-
-        {/* Center: Mic status and action */}
-        <div className="flex items-center gap-3">
-          {micStatus === 'granted' && (
-            <span className="flex items-center text-xs font-medium text-emerald-400 bg-emerald-950/60 border border-emerald-500/30 px-3 py-1 rounded-full">
-              <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
-              Microphone Ready
-            </span>
-          )}
-
-          {micStatus === 'denied' && (
-            <div className="flex items-center gap-2">
-              <span className="flex items-center text-xs font-semibold text-rose-300 bg-rose-950/80 border border-rose-500/40 px-3 py-1 rounded-full animate-pulse">
-                <MicOff className="w-3.5 h-3.5 mr-1.5 text-rose-400" />
-                Mic Blocked in Browser
-              </span>
-              <button
-                onClick={() => setShowHelp(!showHelp)}
-                className="text-xs text-amber-300 hover:text-white underline flex items-center"
-              >
-                <HelpCircle className="w-3.5 h-3.5 mr-1" />
-                How to Fix
-              </button>
-            </div>
-          )}
-
-          {micStatus === 'prompt' && (
-            <button
-              onClick={requestMicPermission}
-              className="flex items-center text-xs font-medium text-white bg-amber-600 hover:bg-amber-500 px-3 py-1.5 rounded-full shadow transition-all"
-            >
-              <Mic className="w-3.5 h-3.5 mr-1.5" />
-              Allow Microphone
-            </button>
-          )}
-        </div>
-
         <div className="text-white/60 text-xs font-medium uppercase tracking-widest">
           TFG Web Training
         </div>
       </div>
-
-      {/* Prominent Warning Banner if Mic is Blocked */}
-      {(micStatus === 'denied' || showHelp) && (
-        <div className="bg-rose-900/90 border-b border-rose-500/40 px-6 py-2.5 flex items-center justify-between text-xs text-rose-100 z-20">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
-            <span>
-              <strong>Microphone is blocked by Chrome:</strong> Click the <strong>camera/microphone icon</strong> in your browser address bar next to the website URL &rarr; Choose <strong>"Always allow"</strong> &rarr; <strong>Reload the page</strong> so the AI character can hear you. You can also type your answers using the text bar below!
-            </span>
-          </div>
-          <button 
-            onClick={() => setShowHelp(false)}
-            className="text-white/70 hover:text-white ml-4 font-bold"
-          >
-            &times;
-          </button>
-        </div>
-      )}
 
       {/* iframe container */}
       <div className="flex-1 relative bg-black">
@@ -260,59 +138,12 @@ export function Simulation() {
         
         {iframeUrl && (
           <iframe 
-            ref={iframeRef}
             src={iframeUrl}
             className="w-full h-full border-none"
-            allow="fullscreen; autoplay; camera; microphone; display-capture"
+            allow="fullscreen; autoplay; camera; microphone"
           />
         )}
       </div>
-
-      {/* Bottom Interactive Interaction Bar */}
-      {!loading && (
-        <div className="bg-[#141539] border-t border-white/10 px-6 py-2.5 flex flex-wrap items-center justify-between gap-4 z-20 shrink-0">
-          {/* Push-to-talk button */}
-          <div className="flex items-center gap-3">
-            <button
-              onMouseDown={startTalk}
-              onMouseUp={stopTalk}
-              onMouseLeave={() => isTalking && stopTalk()}
-              onTouchStart={startTalk}
-              onTouchEnd={stopTalk}
-              className={`flex items-center gap-2 px-5 py-2 rounded-full font-semibold text-sm transition-all select-none shadow-lg ${
-                isTalking 
-                  ? 'bg-rose-600 text-white ring-4 ring-rose-400/50 scale-105 animate-pulse' 
-                  : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-              }`}
-            >
-              <Mic className={`w-4 h-4 ${isTalking ? 'animate-bounce' : ''}`} />
-              {isTalking ? 'Listening... (Release to Send)' : 'Hold to Speak'}
-            </button>
-            <span className="text-xs text-slate-400 hidden sm:inline">
-              (Hold button or press <strong>[T]</strong> key in 3D scene)
-            </span>
-          </div>
-
-          {/* Quick text input fallback */}
-          <form onSubmit={handleSendText} className="flex-1 max-w-md flex items-center gap-2">
-            <input 
-              type="text"
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              placeholder="Or type your reply here and press Enter..."
-              className="w-full bg-[#1D1F4C] text-sm text-white border border-white/20 rounded-full px-4 py-1.5 focus:outline-none focus:border-[#FFCC00]"
-            />
-            <button
-              type="submit"
-              disabled={!chatInput.trim()}
-              className="bg-[#FFCC00] hover:bg-[#e6b800] disabled:opacity-40 text-black p-2 rounded-full transition-colors shrink-0"
-              title="Send reply"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          </form>
-        </div>
-      )}
     </div>
   );
 }
