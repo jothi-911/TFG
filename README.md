@@ -6,7 +6,6 @@ Welcome to the **Metaverse TFG** project! This platform provides immersive simul
 - **User Portal**: **[https://tfg.future4next.com](https://tfg.future4next.com)**
 - **Admin Panel**: **[https://tfg.future4next.com/admin](https://tfg.future4next.com/admin)**
   - *Admin Password*: `Admin123`
-- **Fallback Mirror Link**: [https://metaverse-tfg.15.235.255.66.sslip.io](https://metaverse-tfg.15.235.255.66.sslip.io)
 
 ## 🛠️ Built With
 - **Frontend**: React + TypeScript + Vite
