@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en-us">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <title>Unity WebGL Player | Web_TFGPro</title>
+    <link rel="shortcut icon" href="TemplateData/favicon.ico">
+    <link rel="stylesheet" href="TemplateData/style.css">
+    <link rel="manifest" href="manifest.webmanifest">
+    <script src="TemplateData/ConvaiWebGLSDK.js"></script>
+  </head>
+  <body>
+    <div id="unity-container">
+      <canvas id="unity-canvas" width=960 height=600 tabindex="-1"></canvas>
+      <div id="unity-loading-bar">
+        <div id="unity-logo"></div>
+        <div id="unity-progress-bar-empty">
+          <div id="unity-progress-bar-full"></div>
+        </div>
+      </div>
+      <div id="unity-warning"> </div>
+    </div>
+    
+
+   <script>
+// =====================
+// FETCH INTERCEPTOR - MUST be first!
+// When running locally, Unity may still call the production API URL.
+// Rewrite production origin to same-origin so reports save locally.
+
+(() => {
+  const urlParams = new URLSearchParams(window.location.search);
+  const USER_TOKEN = urlParams.get('token');
+
+  const isLocalHost =
+    window.location.hostname === "localhost" ||
+    window.location.hostname === "127.0.0.1" ||
+    window.location.hostname === "0.0.0.0";
+
+  const PROD_ORIGINS = [
+    "https://tfg.metaverse911.in/api",
+    "https://tfg.metaverse911.in",
+    "https://tfg-demo-project.onrender.com",
+    "https://tfg.future4next.com/api",
+    "https://tfg.future4next.com",
+    window.location.origin
+  ];
+
+  const getBaseApiUrl = () => {
+    return isLocalHost ? "http://localhost:5001/api" : (window.location.origin + "/api");
+  };
+
+  const rewriteUrl = (input) => {
+    try {
+      let rawUrl = "";
+
+      if (typeof input === "string") {
+        rawUrl = input;
+      } else if (input instanceof URL) {
+        rawUrl = input.href;
+      } else if (input && typeof input === "object") {
+        if (typeof input.url === "string") rawUrl = input.url;
+        else if (typeof input.href === "string") rawUrl = input.href;
+        else if (typeof input.target === "string") rawUrl = input.target;
+      }
+
+      if (!rawUrl) return input;
+      const trimmed = rawUrl.trim();
+
+      // Secure Proxy Route for Groq
+      if (trimmed.includes('api.groq.com/openai/v1/chat/completions')) {
+        return `${getBaseApiUrl()}/proxy/webgl/chat/completions`;
+      }
+
+      const repaired = trimmed
+        .replace(/^https:\/\/(?!\/)/i, "https://")
+        .replace(/^http:\/\/(?!\/)/i, "http://")
+        .replace(/^https:\/(?!\/)/i, "https://")
+        .replace(/^http:\/(?!\/)/i, "http://");
+
+      if (/^https?:\/\//i.test(repaired)) {
+        const parsed = new URL(repaired);
+        const isProductionUrl = PROD_ORIGINS.some((origin) => {
+          try {
+            return parsed.origin === origin || parsed.hostname === new URL(origin).hostname;
+          } catch {
+            return false;
+          }
+        });
+
+        if (isProductionUrl || (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")) {
+          let localPath = parsed.pathname.replace(/^\/api(?=\/|$)/, "").replace(/\/+/g, "/") || "/";
+          if (localPath === "/modules" || localPath === "/modules/") {
+            localPath = "/modules/unity";
+          }
+          return `${getBaseApiUrl()}${localPath}${parsed.search}${parsed.hash}`;
+        }
+
+        return repaired;
+      }
+
+      if (repaired.startsWith("//")) {
+        const normalizedRelativePath = repaired.replace(/\/+/g, "/").replace(/^\/+/, "/");
+        return `${getBaseApiUrl()}${normalizedRelativePath}`;
+      }
+
+      if (repaired === "/modules" || repaired === "/api/modules") {
+        return `${getBaseApiUrl()}/modules/unity`;
+      }
+
+      if (repaired.startsWith("/users/profile")) {
+        return `${getBaseApiUrl()}${repaired}`;
+      }
+
+      if (repaired.startsWith("/api/")) {
+        const normalized = repaired.replace(/^\/api\//, "/");
+        return `${getBaseApiUrl()}${normalized}`;
+      }
+
+      return input;
+    } catch {
+      return input;
+    }
+  };
+
+  const originalFetch = window.fetch?.bind(window);
+  if (originalFetch) {
+    window.fetch = (input, init) => {
+      const rewrittenUrl = rewriteUrl(input);
+      const urlStr = typeof rewrittenUrl === "string" ? rewrittenUrl : rewrittenUrl?.url;
+      
+      if (urlStr && urlStr.includes('/api/') && USER_TOKEN) {
+        init = init || {};
+        init.headers = init.headers || {};
+        
+        if (init.headers instanceof Headers) {
+          init.headers.set('Authorization', `Bearer ${USER_TOKEN}`);
+        } else if (Array.isArray(init.headers)) {
+          const idx = init.headers.findIndex(h => h[0].toLowerCase() === 'authorization');
+          if (idx !== -1) init.headers[idx][1] = `Bearer ${USER_TOKEN}`;
+          else init.headers.push(['Authorization', `Bearer ${USER_TOKEN}`]);
+        } else {
+          // Unity might have set an old Groq key in authorization header. Overwrite it.
+          Object.keys(init.headers).forEach(k => {
+            if (k.toLowerCase() === 'authorization') delete init.headers[k];
+          });
+          init.headers['Authorization'] = `Bearer ${USER_TOKEN}`;
+        }
+      }
+      
+      return originalFetch(rewrittenUrl, init);
+    };
+  }
+
+  const OriginalXHR = window.XMLHttpRequest;
+  if (OriginalXHR) {
+    function PatchedXHR() {
+      const xhr = new OriginalXHR();
+      const originalOpen = xhr.open;
+      const originalSend = xhr.send;
+      const originalSetRequestHeader = xhr.setRequestHeader;
+      
+      let isBackend = false;
+      let authHeaderSet = false;
+
+      xhr.open = function (method, url, ...rest) {
+        const rewritten = rewriteUrl(url);
+        const urlStr = typeof rewritten === "string" ? rewritten : rewritten?.url;
+        if (urlStr && urlStr.includes('/api/')) {
+          isBackend = true;
+        }
+        return originalOpen.call(this, method, rewritten, ...rest);
+      };
+      
+      xhr.setRequestHeader = function(header, value) {
+        if (isBackend && header.toLowerCase() === 'authorization') {
+          authHeaderSet = true;
+          return originalSetRequestHeader.call(this, header, `Bearer ${USER_TOKEN}`); 
+        }
+        return originalSetRequestHeader.call(this, header, value);
+      };
+
+      xhr.send = function(body) {
+        if (isBackend && !authHeaderSet && USER_TOKEN) {
+          originalSetRequestHeader.call(this, 'Authorization', `Bearer ${USER_TOKEN}`);
+        }
+        return originalSend.call(this, body);
+      };
+
+      return xhr;
+    }
+    
+    // Copy properties from original XHR
+    for (const key in OriginalXHR) {
+      if (typeof OriginalXHR[key] === 'function') {
+        PatchedXHR[key] = OriginalXHR[key].bind(OriginalXHR);
+      } else {
+        PatchedXHR[key] = OriginalXHR[key];
+      }
+    }
+    PatchedXHR.prototype = OriginalXHR.prototype;
+    window.XMLHttpRequest = PatchedXHR;
+  }
+})();
+
+
+let unityInstanceGlobal = null;
+
+function getParam(key) {
+  return new URLSearchParams(window.location.search).get(key);
+}
+
+function unityShowBanner(msg, type) {
+  const warningBanner = document.querySelector("#unity-warning");
+  if (!warningBanner) return;
+
+  const div = document.createElement("div");
+  div.innerHTML = msg;
+  div.style = type === "error"
+    ? "background:red;padding:10px;"
+    : "background:yellow;padding:10px;";
+
+  warningBanner.appendChild(div);
+
+  if (type !== "error") {
+    setTimeout(() => {
+      if (warningBanner.contains(div)) {
+        warningBanner.removeChild(div);
+      }
+    }, 5000);
+  }
+}
+
+const buildUrl = "Build";
+const loaderUrl = buildUrl + "/TFGWebBuildGargi.loader.js";
+
+const config = {
+  dataUrl: buildUrl + "/TFGWebBuildGargi.data",
+  frameworkUrl: buildUrl + "/TFGWebBuildGargi.framework.js",
+  codeUrl: buildUrl + "/TFGWebBuildGargi.wasm",
+  streamingAssetsUrl: "StreamingAssets",
+  companyName: "DefaultCompany",
+  productName: "Web_TFGPro",
+  productVersion: "0.1.0",
+  showBanner: unityShowBanner,
+};
+
+const script = document.createElement("script");
+script.src = loaderUrl;
+
+script.onload = () => {
+  createUnityInstance(document.querySelector("#unity-canvas"), config, (progress) => {
+    document.querySelector("#unity-progress-bar-full").style.width = (progress * 100) + "%";
+  }).then((unityInstance) => {
+
+    unityInstanceGlobal = unityInstance;
+    document.querySelector('#unity-loading-bar').style.display = 'none';
+    window.parent.postMessage('UNITY_READY', '*');
+    setTimeout(() => window.parent.postMessage('UNITY_READY', '*'), 1000);
+    setTimeout(() => window.parent.postMessage('UNITY_READY', '*'), 3000);
+    console.log("✅ Unity Ready");
+
+    // =========================
+    // GET DATA FROM URL
+    // =========================
+    const token = getParam("token");
+    const name = getParam("name") || "";
+console.log("TOKEN VALUE:", token);
+
+    const moduleId = getParam("moduleId");
+    const moduleIndex = getParam("module") ? parseInt(getParam("module")) : null;
+    const subIndex = getParam("sub") ? parseInt(getParam("sub")) : null;
+
+    console.log("👤 Name:", name);
+    console.log("🔑 Token:", token);
+    console.log("📦 ModuleId:", moduleId);
+
+    if (!token) {
+      console.warn("⚠️ No token found, stopping");
+      return;
+    }
+
+    const jsonData = JSON.stringify({
+      token: token,
+     name: name,
+      moduleId: moduleId
+    });
+
+    // =========================
+    // 🔥 SAFE SEND (RETRY)
+    // =========================
+    let attempts = 0;
+
+    const sendInterval = setInterval(() => {
+      attempts++;
+
+      try {
+        unityInstance.SendMessage(
+          "AppFlowManager",
+          "SetUserDataFromWebsite",
+          jsonData
+        );
+
+        console.log("🚀 Sent USER DATA:", jsonData);
+
+        // ---- AFTER USER DATA → LOAD MODULE ----
+        setTimeout(() => {
+
+          if (moduleIndex !== null && !isNaN(moduleIndex)) {
+            unityInstance.SendMessage(
+              "AppFlowManager",
+              "OpenMainModuleFromWebsite",
+              moduleIndex
+            );
+          } else if (moduleId) {
+            unityInstance.SendMessage(
+              "AppFlowManager",
+              "OpenMainModuleById",
+              moduleId
+            );
+          }
+
+          if (subIndex !== null) {
+            unityInstance.SendMessage(
+              "AppFlowManager",
+              "SetWebZoneIndex",
+              subIndex
+            );
+          }
+
+        }, 500);
+
+        clearInterval(sendInterval);
+
+      } catch (e) {
+        console.log("⏳ Retry sending.... Attempt:", attempts);
+
+        if (attempts >= 5) {
+          clearInterval(sendInterval);
+          console.error("❌ Failed to send data to Unity");
+        }
+      }
+
+    }, 1000);
+
+  });
+};
+
+document.body.appendChild(script);
+</script>
+  </body>
+</html>
