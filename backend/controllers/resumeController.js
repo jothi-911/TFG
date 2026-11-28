@@ -81,16 +81,15 @@ const parseResume = async (req, res) => {
       Do not include any markdown formatting, backticks, or explanation in your response. Return ONLY valid JSON.
       
       Resume Text:
-      ${textContent}
+      ${(textContent || '').slice(0, 8000)}
     `;
 
     // Models with higher token limits (openai/gpt-oss-120b & 20b have 8,000 OTPM vs Qwen's 1,000 OTPM)
     const candidateModels = [
-      resumeConfig.model,
       'openai/gpt-oss-120b',
       'openai/gpt-oss-20b',
       'qwen/qwen3.8-27b'
-    ].filter(Boolean);
+    ];
 
     let response;
     let lastError;
