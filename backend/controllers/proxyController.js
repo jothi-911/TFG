@@ -93,18 +93,22 @@ const proxyGroqCompletions = async (req, res, moduleName) => {
 
     let data = await response.json();
 
-    // Fallback if model is not accessible
-    if (!response.ok && data.error && (data.error.message?.includes('does not exist') || data.error.message?.includes('do not have access'))) {
-      payload.model = 'qwen/qwen3.8-27b';
-      response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${moduleConfig.groqApiKey}`
-        },
-        body: JSON.stringify(payload)
-      });
-      data = await response.json();
+    // Fallback if model is not accessible or rate limited
+    if (!response.ok && data.error && (data.error.message?.includes('does not exist') || data.error.message?.includes('do not have access') || data.error.message?.includes('rate_limit'))) {
+      const fallbackModels = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
+      for (const fbModel of fallbackModels) {
+        payload.model = fbModel;
+        response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${moduleConfig.groqApiKey}`
+          },
+          body: JSON.stringify(payload)
+        });
+        data = await response.json();
+        if (response.ok) break;
+      }
     }
     
     // Sanitize output: Llama models often wrap JSON in markdown ```json ... ``` which crashes Unity's parser

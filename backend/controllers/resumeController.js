@@ -84,25 +84,37 @@ const parseResume = async (req, res) => {
       ${textContent}
     `;
 
-    let activeModel = resumeConfig.model || 'llama-3.3-70b-versatile';
+    // Models with higher token limits (openai/gpt-oss-120b & 20b have 8,000 OTPM vs Qwen's 1,000 OTPM)
+    const candidateModels = [
+      resumeConfig.model,
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+      'qwen/qwen3.8-27b'
+    ].filter(Boolean);
+
     let response;
-    try {
+    let lastError;
+
+    for (const model of candidateModels) {
+      try {
+        const maxTokens = model.startsWith('qwen') ? 800 : 1500;
         response = await groq.chat.completions.create({
-            messages: [{ role: 'user', content: prompt }],
-            model: activeModel,
-            response_format: { type: 'json_object' }
+          messages: [{ role: 'user', content: prompt }],
+          model: model,
+          max_tokens: maxTokens,
+          response_format: { type: 'json_object' }
         });
-    } catch (modelErr) {
-        if (modelErr.message && (modelErr.message.includes('does not exist') || modelErr.message.includes('do not have access'))) {
-            activeModel = 'qwen/qwen3.8-27b';
-            response = await groq.chat.completions.create({
-                messages: [{ role: 'user', content: prompt }],
-                model: activeModel,
-                response_format: { type: 'json_object' }
-            });
-        } else {
-            throw modelErr;
+        if (response?.choices?.[0]?.message?.content) {
+          break;
         }
+      } catch (err) {
+        console.warn(`Model ${model} failed in resume parse, trying next:`, err.message);
+        lastError = err;
+      }
+    }
+
+    if (!response?.choices?.[0]?.message?.content) {
+      throw lastError || new Error("Failed to parse resume with all available models");
     }
 
     const jsonResponse = response.choices[0]?.message?.content || "{}";

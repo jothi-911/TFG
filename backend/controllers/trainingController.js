@@ -255,16 +255,25 @@ You MUST output your response in JSON format like this:
             });
             chatContent = chatCompletion.choices[0].message.content;
         } catch (groqErr) {
-            // If the key doesn't have access to llama-3.3, fallback to available model qwen/qwen3.8-27b
-            if (groqErr.message && (groqErr.message.includes('does not exist') || groqErr.message.includes('do not have access'))) {
-                model = 'qwen/qwen3.8-27b';
-                const chatCompletion = await groq.chat.completions.create({
-                    messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: query }],
-                    model: model,
-                    response_format: { type: 'json_object' }
-                });
-                chatContent = chatCompletion.choices[0].message.content;
-            } else {
+            // If the key doesn't have access to llama-3.3 or hits rate limits, fallback to other available models
+            const fallbackModels = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+            let succeeded = false;
+            for (const fbModel of fallbackModels) {
+                try {
+                    const chatCompletion = await groq.chat.completions.create({
+                        messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: query }],
+                        model: fbModel,
+                        max_tokens: fbModel.startsWith('qwen') ? 500 : 1000,
+                        response_format: { type: 'json_object' }
+                    });
+                    chatContent = chatCompletion.choices[0].message.content;
+                    succeeded = true;
+                    break;
+                } catch (fbErr) {
+                    console.warn(`Fallback model ${fbModel} failed:`, fbErr.message);
+                }
+            }
+            if (!succeeded) {
                 throw groqErr;
             }
         }
