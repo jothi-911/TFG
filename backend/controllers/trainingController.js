@@ -4,35 +4,66 @@ const { v4: uuidv4 } = require('uuid');
 const Groq = require('groq-sdk');
 const { getOrCreateConfig } = require('./configController');
 
-async function generateTTS(text, langCode, voiceGender = 'male') {
-    const log = (msg) => {
-        try {
-            fs.appendFileSync('c:\\Users\\anany\\Metaverse\\tts_debug.log', `[${new Date().toISOString()}] ${msg}\n`);
-        } catch (e) {}
-    };
+async function generateTTS(text, langCode = 'en-IN', voiceGender = 'male') {
+    const isFemale = voiceGender === 'female';
+    const log = (msg) => console.log(`[TTS] ${msg}`);
 
     log(`Starting TTS generation. Text: "${text}". Language Code: "${langCode}". Gender: "${voiceGender}"`);
 
-    const config = await getOrCreateConfig();
-    let TTS_KEY = config.vguard?.ttsApiKey;
-    log(`Configured Google TTS Key: "${TTS_KEY || 'none'}"`);
-
-    if (!TTS_KEY || !TTS_KEY.startsWith('AIza')) {
-        log(`No valid key in config, trying env/default`);
-        TTS_KEY = process.env.GOOGLE_TTS_API_KEY || 'AIzaSyDu2tIG5NhNBVJibuKBWvJc6Q9_pkfXNNI';
-    }
-
-    const fetch = (await import('node-fetch')).default || global.fetch;
     const audioDir = path.join(__dirname, '../../public/audio');
     if (!fs.existsSync(audioDir)) fs.mkdirSync(audioDir, { recursive: true });
     const filename = `${uuidv4()}.mp3`;
     const outputPath = path.join(audioDir, filename);
 
-    if (TTS_KEY && TTS_KEY.trim() !== '') {
-        // Use Official Google Cloud TTS
-        let voiceName = 'en-IN-Standard-B'; // Default Male
-        const isFemale = voiceGender === 'female';
+    // Primary: Microsoft Edge Neural TTS (Natural, high-definition male/female voices for Tamil, Hindi, English, Malayalam, Telugu)
+    try {
+        const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
+        const edgeTTS = new MsEdgeTTS();
+        
+        let edgeVoice = 'en-IN-PrabhatNeural'; // Default Male English
+        if (langCode.startsWith('ta')) {
+            edgeVoice = isFemale ? 'ta-IN-PallaviNeural' : 'ta-IN-ValluvarNeural'; // ta-IN-ValluvarNeural is authentic Tamil Male
+        } else if (langCode.startsWith('hi')) {
+            edgeVoice = isFemale ? 'hi-IN-SwaraNeural' : 'hi-IN-MadhurNeural'; // hi-IN-MadhurNeural is authentic Hindi Male
+        } else if (langCode.startsWith('ml')) {
+            edgeVoice = isFemale ? 'ml-IN-SobhanaNeural' : 'ml-IN-MidhunNeural';
+        } else if (langCode.startsWith('te')) {
+            edgeVoice = isFemale ? 'te-IN-ShrutiNeural' : 'te-IN-MohanNeural';
+        } else {
+            edgeVoice = isFemale ? 'en-IN-NeerjaNeural' : 'en-IN-PrabhatNeural'; // en-IN-PrabhatNeural is authentic English Male
+        }
 
+        log(`Attempting Edge Neural TTS. Voice: "${edgeVoice}", Language: "${langCode}"`);
+        await edgeTTS.setMetadata(edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+        const { audioStream } = edgeTTS.toStream(text.trim());
+
+        await new Promise((resolve, reject) => {
+            const writeStream = fs.createWriteStream(outputPath);
+            audioStream.pipe(writeStream);
+            writeStream.on('finish', resolve);
+            writeStream.on('error', reject);
+        });
+
+        const stat = fs.statSync(outputPath);
+        if (stat && stat.size > 100) {
+            log(`Edge Neural TTS Success! Generated ${stat.size} bytes using ${edgeVoice}`);
+            return `/audio/${filename}`;
+        }
+    } catch (edgeError) {
+        log(`Edge Neural TTS Exception: ${edgeError.message}`);
+    }
+
+    const config = await getOrCreateConfig();
+    let TTS_KEY = config.vguard?.ttsApiKey;
+    if (!TTS_KEY || !TTS_KEY.startsWith('AIza')) {
+        TTS_KEY = process.env.GOOGLE_TTS_API_KEY || 'AIzaSyDu2tIG5NhNBVJibuKBWvJc6Q9_pkfXNNI';
+    }
+
+    const fetch = (await import('node-fetch')).default || global.fetch;
+
+    // Fallback 1: Official Google Cloud TTS
+    if (TTS_KEY && TTS_KEY.trim() !== '') {
+        let voiceName = 'en-IN-Standard-B';
         if (langCode.startsWith('ta')) {
             voiceName = isFemale ? 'ta-IN-Standard-A' : 'ta-IN-Standard-B';
         } else if (langCode.startsWith('ml')) {
@@ -43,13 +74,9 @@ async function generateTTS(text, langCode, voiceGender = 'male') {
             voiceName = isFemale ? 'en-IN-Standard-A' : 'en-IN-Standard-B';
         }
 
-        log(`Attempting Google Cloud TTS. Voice: "${voiceName}". Target Language Code: "${langCode}"`);
-
         try {
-            // Align language code with voice name to prevent 400 Bad Request
-            const alignedLangCode = voiceName.substring(0, 5); // e.g. en-IN, ta-IN, ml-IN, hi-IN
-            log(`Aligning languageCode to "${alignedLangCode}" to match voice "${voiceName}"`);
-
+            const alignedLangCode = voiceName.substring(0, 5);
+            log(`Attempting Google Cloud TTS fallback. Voice: "${voiceName}". Lang: "${alignedLangCode}"`);
             const response = await fetch(`https://texttospeech.googleapis.com/v1/text:synthesize?key=${TTS_KEY}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -60,27 +87,28 @@ async function generateTTS(text, langCode, voiceGender = 'male') {
                 })
             });
 
-            if (!response.ok) {
+            if (response.ok) {
+                const data = await response.json();
+                if (data.audioContent) {
+                    fs.writeFileSync(outputPath, Buffer.from(data.audioContent, 'base64'));
+                    log(`Google Cloud TTS Success! Audio written to ${filename}`);
+                    return `/audio/${filename}`;
+                }
+            } else {
                 const errBody = await response.text();
-                log(`Google Cloud TTS API Error: ${response.status} - ${errBody}`);
-                throw new Error('TTS failed: ' + response.statusText);
+                log(`Google Cloud TTS Error: ${response.status} - ${errBody}`);
             }
-            const data = await response.json();
-            fs.writeFileSync(outputPath, Buffer.from(data.audioContent, 'base64'));
-            log(`Google Cloud TTS Success! Audio written to ${filename}`);
-            return `/audio/${filename}`;
         } catch (cloudError) {
             log(`Google Cloud TTS Exception: ${cloudError.message}`);
         }
     }
 
-    // Safe Fallback 1: OpenAI TTS (High Quality, since user has an OPENAI_API_KEY)
+    // Fallback 2: OpenAI TTS (if valid key exists)
     try {
         const openaiKey = config.vguard?.openaiApiKey || process.env.OPENAI_API_KEY;
-        log(`Configured OpenAI API Key: "${openaiKey || 'none'}"`);
         if (openaiKey && openaiKey.startsWith('sk-')) {
-            const voice = voiceGender === 'female' ? 'shimmer' : 'onyx';
-            log(`Attempting OpenAI TTS. Voice: "${voice}"`);
+            const voice = isFemale ? 'shimmer' : 'onyx';
+            log(`Attempting OpenAI TTS fallback. Voice: "${voice}"`);
             const response = await fetch('https://api.openai.com/v1/audio/speech', {
                 method: 'POST',
                 headers: {
@@ -98,47 +126,10 @@ async function generateTTS(text, langCode, voiceGender = 'male') {
                 fs.writeFileSync(outputPath, Buffer.from(arrayBuffer));
                 log(`OpenAI TTS Success! Audio written to ${filename}`);
                 return `/audio/${filename}`;
-            } else {
-                const errText = await response.text();
-                log(`OpenAI TTS API Error: ${response.status} - ${errText}`);
             }
-        } else {
-            log(`OpenAI TTS Skipped: No valid sk- key found`);
         }
     } catch (openAiError) {
         log(`OpenAI TTS Exception: ${openAiError.message}`);
-    }
-
-    // Safe Fallback 2: TikTok TTS free voices (mainly male for English)
-    try {
-        if (langCode.startsWith('en')) {
-            const tiktokVoice = voiceGender === 'female' ? 'en_us_001' : 'en_us_006';
-            log(`Attempting TikTok TTS. Voice: "${tiktokVoice}"`);
-            const response = await fetch('https://tiktok-tts.weilnet.workers.dev/api/generation', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    text: text.trim(),
-                    voice: tiktokVoice
-                })
-            });
-            if (response.ok) {
-                const result = await response.json();
-                if (result.success && result.data) {
-                    fs.writeFileSync(outputPath, Buffer.from(result.data, 'base64'));
-                    log(`TikTok TTS Success! Audio written to ${filename}`);
-                    return `/audio/${filename}`;
-                } else {
-                    log(`TikTok TTS API error: ${JSON.stringify(result)}`);
-                }
-            } else {
-                log(`TikTok TTS HTTP error: ${response.status}`);
-            }
-        } else {
-            log(`TikTok TTS skipped: non-English language code "${langCode}"`);
-        }
-    } catch (tiktokError) {
-        log(`TikTok TTS Exception: ${tiktokError.message}`);
     }
 
     // FINAL Failsafe: Google Translate Free TTS (Guaranteed to work in all languages)
