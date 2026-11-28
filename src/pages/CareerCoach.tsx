@@ -70,9 +70,15 @@ export function CareerCoach() {
         filters: { location: locationFilter, employmentType: typeFilter, salaryRange: salaryFilter, datePosted: dateFilter }
       });
       
-      setRecommendedJobs(searchResponse.data.recommendedJobs || []);
-      setShowAllJobs(false);
-      alert('Resume processed! Showing personalized job matches.');
+      const jobs = searchResponse.data.recommendedJobs || [];
+      setRecommendedJobs(jobs);
+      setShowAllJobs(true);
+      
+      const topJob = jobs[0];
+      const matchMsg = (topJob && topJob.matchScore && topJob.matchScore > 0)
+        ? `Resume processed successfully!\n\nTop Match: "${topJob.title}" (${topJob.matchScore}% Match).\n${topJob.matchReason || ''}`
+        : 'Resume processed! Showing personalized job matches.';
+      alert(matchMsg);
       
     } catch (err: any) {
       console.error('Upload failed', err);
@@ -191,6 +197,35 @@ export function CareerCoach() {
       </div>
 
       <div className="mb-12">
+        {hasUploadedResume && cachedResumeData && (
+          <div className="bg-gradient-to-r from-blue-50/90 via-indigo-50/80 to-amber-50/40 border border-blue-200/80 rounded-2xl p-5 mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[#1A4BFF] text-white flex items-center justify-center font-bold text-xl shadow-md shrink-0">
+                🎯
+              </div>
+              <div>
+                <h4 className="font-extrabold text-[#1D1F4C] text-base">
+                  Personalized Job Matches for {cachedResumeData.personalInfo?.fullName || 'Your Resume'}
+                </h4>
+                <p className="text-xs text-slate-500 mt-1">
+                  <span className="font-semibold text-slate-700">Matched Skills:</span> {(cachedResumeData.skills || []).slice(0, 8).join(', ') || 'Extracted from Resume'} • Sorted by relevance
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                setHasUploadedResume(false);
+                setCachedResumeData(undefined);
+                setSelectedFile(null);
+                fetchInitialJobs();
+              }}
+              className="text-xs font-bold text-slate-600 hover:text-red-600 bg-white border border-slate-200 hover:border-red-200 rounded-xl px-4 py-2 transition-colors whitespace-nowrap shadow-sm"
+            >
+              Reset to All Jobs
+            </button>
+          </div>
+        )}
+
         <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-8 gap-4">
           <h2 className="text-[28px] font-bold text-[#1D1F4C] shrink-0">Recommended Jobs</h2>
           

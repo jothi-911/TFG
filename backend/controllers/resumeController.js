@@ -98,7 +98,10 @@ const parseResume = async (req, res) => {
       try {
         const maxTokens = model.startsWith('qwen') ? 800 : 1500;
         response = await groq.chat.completions.create({
-          messages: [{ role: 'user', content: prompt }],
+          messages: [
+            { role: 'system', content: 'You are an expert AI resume parser. You must extract structured information and respond strictly in valid JSON format.' },
+            { role: 'user', content: prompt }
+          ],
           model: model,
           max_tokens: maxTokens,
           response_format: { type: 'json_object' }
@@ -112,13 +115,43 @@ const parseResume = async (req, res) => {
       }
     }
 
-    if (!response?.choices?.[0]?.message?.content) {
-      throw lastError || new Error("Failed to parse resume with all available models");
+    let parsedData = null;
+    if (response?.choices?.[0]?.message?.content) {
+      try {
+        parsedData = JSON.parse(response.choices[0].message.content);
+      } catch (e) {
+        console.warn("JSON parse error on AI response:", e.message);
+      }
     }
 
-    const jsonResponse = response.choices[0]?.message?.content || "{}";
-    
-    const parsedData = JSON.parse(jsonResponse);
+    // Fallback extraction if AI models hit limits or fail
+    if (!parsedData) {
+      const emailMatch = textContent.match(/[\w.-]+@[\w.-]+\.\w+/);
+      const phoneMatch = textContent.match(/(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/);
+      const lines = textContent.split('\n').map(l => l.trim()).filter(Boolean);
+      const fullName = lines[0]?.slice(0, 40) || 'Candidate';
+      
+      parsedData = {
+        personalInfo: {
+          fullName,
+          email: emailMatch ? emailMatch[0] : '',
+          phone: phoneMatch ? phoneMatch[0] : '',
+          address: '',
+          linkedIn: '',
+          github: '',
+          portfolio: ''
+        },
+        professionalSummary: textContent.slice(0, 300),
+        skills: lines.slice(1, 15).join(' ').match(/[A-Z][a-zA-Z+#.]{1,15}/g) || ['Communication', 'Problem Solving'],
+        experience: [],
+        education: [],
+        certifications: [],
+        projects: [],
+        languages: [],
+        achievements: [],
+        additionalInfo: ''
+      };
+    }
 
     // Save to user if authenticated
     if (req.user) {
