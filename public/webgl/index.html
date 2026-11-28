@@ -347,6 +347,54 @@ console.log("TOKEN VALUE:", token);
 };
 
 document.body.appendChild(script);
+
+// AudioContext unlock on any user interaction
+const unlockAudio = () => {
+  try {
+    if (window.convaiClient) {
+      if (window.convaiClient.audioRecorder && window.convaiClient.audioRecorder.audioContext) {
+        if (window.convaiClient.audioRecorder.audioContext.state === 'suspended') {
+          window.convaiClient.audioRecorder.audioContext.resume();
+        }
+      }
+      if (window.convaiClient.audioPlayer && window.convaiClient.audioPlayer.audioContext) {
+        if (window.convaiClient.audioPlayer.audioContext.state === 'suspended') {
+          window.convaiClient.audioPlayer.audioContext.resume();
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('[AudioContext unlock error]', e);
+  }
+};
+window.addEventListener('click', unlockAudio);
+window.addEventListener('keydown', unlockAudio);
+window.addEventListener('touchstart', unlockAudio);
+
+// Parent frame communication bridge
+window.addEventListener('message', function(event) {
+  if (!event.data) return;
+  if (event.data.type === 'START_TALK') {
+    const client = window.convaiClient;
+    if (client) {
+      console.log('[WebGL Training iframe] START_TALK bridge executed');
+      client.startAudioChunk();
+    }
+  } else if (event.data.type === 'STOP_TALK') {
+    const client = window.convaiClient;
+    if (client) {
+      console.log('[WebGL Training iframe] STOP_TALK bridge executed');
+      client.endAudioChunk();
+    }
+  } else if (event.data.type === 'SEND_TEXT') {
+    const client = window.convaiClient;
+    if (client && event.data.text) {
+      console.log('[WebGL Training iframe] SEND_TEXT bridge executed:', event.data.text);
+      client.sendTextChunk(event.data.text);
+    }
+  }
+});
+
 </script>
   </body>
 </html>
